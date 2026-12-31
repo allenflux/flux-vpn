@@ -124,15 +124,28 @@ func OpenUTun(clientIP, peerIP, subnetCIDR string, mtu int) (Device, error) {
 func configureDarwinInterface(ifName, clientIP, peerIP, subnetCIDR string, mtu int) error {
 	cmds := [][]string{
 		{"/sbin/ifconfig", ifName, "inet", clientIP, peerIP, "mtu", strconv.Itoa(mtu), "up"},
+		{"/sbin/route", "-n", "delete", "-net", subnetCIDR},
 		{"/sbin/route", "-n", "add", "-net", subnetCIDR, "-interface", ifName},
 	}
-	for _, args := range cmds {
+	for i, args := range cmds {
 		cmd := exec.Command(args[0], args[1:]...)
 		if out, err := cmd.CombinedOutput(); err != nil {
+			if i == 1 {
+				continue // route delete may fail if not yet present
+			}
 			return fmt.Errorf("%s failed: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 		}
 	}
 	return nil
+}
+
+// ReconfigureUTun updates an open utun interface's local IP address seamlessly after reconnect
+// when the server leases a different dynamic IP from its multi-device IP pool.
+func ReconfigureUTun(ifName, oldClientIP, newClientIP, peerIP, subnetCIDR string, mtu int) error {
+	if oldClientIP != "" && oldClientIP != newClientIP {
+		_ = exec.Command("/sbin/ifconfig", ifName, "inet", oldClientIP, "delete").Run()
+	}
+	return configureDarwinInterface(ifName, newClientIP, peerIP, subnetCIDR, mtu)
 }
 
 func (t *darwinTun) Name() string { return t.name }

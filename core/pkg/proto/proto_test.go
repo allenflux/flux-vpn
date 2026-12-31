@@ -258,6 +258,45 @@ func TestClampTCPMSS(t *testing.T) {
 	}
 }
 
+func TestIPPoolMultiDevice(t *testing.T) {
+	pool, err := NewIPPool("10.99.0.1/29") // 6 host IPs: .1(srv), .2..6 (5 usable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	used, capTotal := pool.Stats()
+	if used != 0 || capTotal != 5 {
+		t.Fatalf("unexpected stats: used=%d cap=%d", used, capTotal)
+	}
+
+	seen := make(map[[4]byte]bool)
+	pref := [4]byte{10, 99, 0, 2}
+	var leases [][4]byte
+	for sid := uint32(1); sid <= 5; sid++ {
+		// All 5 devices request the same preferred IP (shared profile), each must get a unique IP!
+		ip, err := pool.Allocate(sid, pref)
+		if err != nil {
+			t.Fatalf("alloc %d failed: %v", sid, err)
+		}
+		if ip == [4]byte{10, 99, 0, 1} {
+			t.Fatalf("must not allocate server IP")
+		}
+		if seen[ip] {
+			t.Fatalf("duplicate IP allocated: %v", ip)
+		}
+		seen[ip] = true
+		leases = append(leases, ip)
+	}
+	if _, err := pool.Allocate(99, pref); err != ErrIPPoolExhausted {
+		t.Fatalf("expected pool exhaustion, got %v", err)
+	}
+	// Release session 2 and allocate again
+	pool.Release(leases[1], 2)
+	reIP, err := pool.Allocate(100, pref)
+	if err != nil || reIP != leases[1] {
+		t.Fatalf("expected released IP %v, got %v (%v)", leases[1], reIP, err)
+	}
+}
+
 func BenchmarkEncryptDecryptChaCha20(b *testing.B) {
 	benchmarkCipher(b, CipherChaCha20Poly1305)
 }

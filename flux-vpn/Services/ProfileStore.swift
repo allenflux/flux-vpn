@@ -11,11 +11,18 @@ nonisolated enum ProfileStore {
     }
 
     static func load() -> VPNProfile {
-        guard let data = try? Data(contentsOf: profileURL),
-              let profile = try? JSONDecoder().decode(VPNProfile.self, from: data) else {
-            return .empty
+        if let data = try? Data(contentsOf: profileURL),
+           let profile = try? JSONDecoder().decode(VPNProfile.self, from: data) {
+            return profile
         }
-        return profile
+        // Support optional pre-bundled default-profile.json for zero-setup custom distributions
+        if let bundledURL = Bundle.main.url(forResource: "default-profile", withExtension: "json"),
+           let data = try? Data(contentsOf: bundledURL),
+           let profile = try? JSONDecoder().decode(VPNProfile.self, from: data) {
+            try? save(profile)
+            return profile
+        }
+        return .empty
     }
 
     static func save(_ profile: VPNProfile) throws {

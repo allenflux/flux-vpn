@@ -610,14 +610,26 @@ func (d *Daemon) runTunnelSupervisor(
 
 			newLnk, newSess, newCfg, err := d.dialAndHandshake(ctx, prof, serverIP, cliPriv, srvPub, psk, cipherID)
 			if err == nil {
+				newClientIP := fmt.Sprintf("%d.%d.%d.%d", newCfg.ClientIP[0], newCfg.ClientIP[1], newCfg.ClientIP[2], newCfg.ClientIP[3])
+				newServerTunIP := fmt.Sprintf("%d.%d.%d.%d", newCfg.ServerIP[0], newCfg.ServerIP[1], newCfg.ServerIP[2], newCfg.ServerIP[3])
+				newSubnet := fmt.Sprintf("%d.%d.%d.0/%d", newCfg.ServerIP[0], newCfg.ServerIP[1], newCfg.ServerIP[2], newCfg.SubnetPrefixLen)
+				if newClientIP != clientIPStr {
+					if rerr := tun.ReconfigureUTun(dev.Name(), clientIPStr, newClientIP, newServerTunIP, newSubnet, mtu); rerr != nil {
+						d.logger.Logf("utun IP reconfigure (%s -> %s) warning: %v", clientIPStr, newClientIP, rerr)
+					} else {
+						d.logger.Logf("utun %s dynamically re-leased IP %s -> %s", dev.Name(), clientIPStr, newClientIP)
+						clientIPStr = newClientIP
+					}
+				}
 				d.session.Store(newSess)
 				d.link.Store(newLnk)
 				d.mu.Lock()
 				d.state = "connected"
 				d.lastError = ""
+				d.clientIP = clientIPStr
 				d.cipherName = proto.CipherName(newCfg.NegotiatedCipher)
 				d.mu.Unlock()
-				d.logger.Logf("reconnected cleanly via %s (session=%08x)", newLnk.mode, newSess.SessionID)
+				d.logger.Logf("reconnected cleanly via %s (session=%08x ip=%s)", newLnk.mode, newSess.SessionID, clientIPStr)
 				backoff = 1 * time.Second
 				break
 			}

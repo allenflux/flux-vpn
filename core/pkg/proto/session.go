@@ -227,10 +227,11 @@ func (s *Session) findSlot(keyID uint8) *CipherSlot {
 }
 
 // sessionSnapshot is an immutable map snapshot for lock-free RCU lookups on the data plane.
+// Indexed strictly by SessionID and Client IPv4 so multiple devices sharing the same PeerPub
+// can stay connected concurrently without evicting one another.
 type sessionSnapshot struct {
-	byID   map[uint32]*Session
-	byIP   map[uint32]*Session
-	byPeer map[[KeySize]byte]*Session
+	byID map[uint32]*Session
+	byIP map[uint32]*Session
 }
 
 // SessionTable provides zero-lock hot-path lookups by SessionID and Client IPv4.
@@ -243,9 +244,8 @@ type SessionTable struct {
 func NewSessionTable() *SessionTable {
 	t := &SessionTable{}
 	t.snap.Store(&sessionSnapshot{
-		byID:   make(map[uint32]*Session),
-		byIP:   make(map[uint32]*Session),
-		byPeer: make(map[[KeySize]byte]*Session),
+		byID: make(map[uint32]*Session),
+		byIP: make(map[uint32]*Session),
 	})
 	return t
 }
@@ -258,56 +258,41 @@ func (t *SessionTable) LookupByIP(ip uint32) *Session {
 	return t.snap.Load().byIP[ip]
 }
 
-func (t *SessionTable) LookupByPeer(pub [KeySize]byte) *Session {
-	return t.snap.Load().byPeer[pub]
-}
-
-// Upsert inserts or replaces a session atomically via copy-on-write snapshot.
+// Upsert inserts or updates a session atomically via copy-on-write snapshot
+// without evicting sibling sessions sharing the same PeerPub.
 func (t *SessionTable) Upsert(s *Session) {
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
 
 	old := t.snap.Load()
 	next := &sessionSnapshot{
-		byID:   make(map[uint32]*Session, len(old.byID)+1),
-		byIP:   make(map[uint32]*Session, len(old.byIP)+1),
-		byPeer: make(map[[KeySize]byte]*Session, len(old.byPeer)+1),
+		byID: make(map[uint32]*Session, len(old.byID)+1),
+		byIP: make(map[uint32]*Session, len(old.byIP)+1),
 	}
 	for k, v := range old.byID {
-		if v.PeerPub == s.PeerPub && k != s.SessionID {
-			continue // evict stale session for same peer
-		}
 		next.byID[k] = v
 	}
 	for k, v := range old.byIP {
-		if v.PeerPub == s.PeerPub && k != s.IPU32 {
-			continue
-		}
 		next.byIP[k] = v
-	}
-	for k, v := range old.byPeer {
-		next.byPeer[k] = v
 	}
 	next.byID[s.SessionID] = s
 	next.byIP[s.IPU32] = s
-	next.byPeer[s.PeerPub] = s
 	t.snap.Store(next)
 }
 
-// Delete removes a session by ID.
-func (t *SessionTable) Delete(sessionID uint32) {
+// Delete removes a session by ID and returns the removed session (if present).
+func (t *SessionTable) Delete(sessionID uint32) *Session {
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
 
 	old := t.snap.Load()
 	target, ok := old.byID[sessionID]
 	if !ok {
-		return
+		return nil
 	}
 	next := &sessionSnapshot{
-		byID:   make(map[uint32]*Session, len(old.byID)),
-		byIP:   make(map[uint32]*Session, len(old.byIP)),
-		byPeer: make(map[[KeySize]byte]*Session, len(old.byPeer)),
+		byID: make(map[uint32]*Session, len(old.byID)),
+		byIP: make(map[uint32]*Session, len(old.byIP)),
 	}
 	for k, v := range old.byID {
 		if k != sessionID {
@@ -319,12 +304,8 @@ func (t *SessionTable) Delete(sessionID uint32) {
 			next.byIP[k] = v
 		}
 	}
-	for k, v := range old.byPeer {
-		if v != target {
-			next.byPeer[k] = v
-		}
-	}
 	t.snap.Store(next)
+	return target
 }
 
 // All returns a snapshot slice of all active sessions.

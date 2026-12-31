@@ -10,6 +10,7 @@ dist/
 *.dSYM.zip
 *.dSYM
 flux-vpn/Resources/flux-vpnd
+flux-vpn/Resources/default-profile.json
 
 # Go build artifacts
 core/bin/

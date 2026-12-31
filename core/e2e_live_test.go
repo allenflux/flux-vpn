@@ -337,4 +337,154 @@ func TestLiveVPSEndToEnd(t *testing.T) {
 		binary.BigEndian.PutUint32(disc[2:6], cfg.SessionID)
 		_ = transport.WriteFrame(tconn, disc[:])
 	})
+
+	t.Run("MultiDeviceSameProfileConcurrent", func(t *testing.T) {
+		// Simulate 3 concurrent devices using the EXACT SAME client-profile.json:
+		// Device 1 (UDP), Device 2 (UDP), Device 3 (TLS 1.3) — all active at the same time!
+		type udpDev struct {
+			conn *net.UDPConn
+			sess *proto.Session
+			ip   [4]byte
+		}
+		var udpDevs []*udpDev
+		assignedIPs := make(map[[4]byte]bool)
+
+		for idx := 1; idx <= 2; idx++ {
+			conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.ParseIP(prof.ServerHost), Port: prof.UDPPort})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+
+			initPkt, st, err := proto.BuildHandshakeInit(cliPriv, srvPub, psk, 0, 1, proto.CipherAES256GCM, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := conn.Write(initPkt); err != nil {
+				t.Fatal(err)
+			}
+			buf := make([]byte, 2048)
+			_ = conn.SetReadDeadline(time.Now().Add(4 * time.Second))
+			n, err := conn.Read(buf)
+			if err != nil {
+				t.Fatalf("device %d UDP handshake failed: %v", idx, err)
+			}
+			cfg, keys, err := proto.ParseHandshakeResp(buf[:n], st)
+			if err != nil {
+				t.Fatalf("device %d parse resp failed: %v", idx, err)
+			}
+			if assignedIPs[cfg.ClientIP] {
+				t.Fatalf("IP collision between concurrent devices: %v", cfg.ClientIP)
+			}
+			assignedIPs[cfg.ClientIP] = true
+			slot, _ := proto.NewCipherSlot(cfg.KeyID, cfg.NegotiatedCipher, keys.ClientToServer, keys.ServerToClient)
+			sess := proto.NewSession(cfg.SessionID, fmt.Sprintf("dev%d", idx), srvPub, cfg.ClientIP, cfg.MTU, slot)
+			udpDevs = append(udpDevs, &udpDev{conn: conn, sess: sess, ip: cfg.ClientIP})
+			t.Logf("Device %d (UDP) connected concurrently with unique IP %d.%d.%d.%d (session=%08x)",
+				idx, cfg.ClientIP[0], cfg.ClientIP[1], cfg.ClientIP[2], cfg.ClientIP[3], cfg.SessionID)
+		}
+
+		// Device 3 on TLS 1.3 concurrently with the exact same credentials!
+		tlsCfg, err := transport.ClientTLSConfig(prof.TLSServerName, prof.TLSSPKIPin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tconn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp4", fmt.Sprintf("%s:%d", prof.ServerHost, prof.TLSPort), tlsCfg)
+		if err != nil {
+			t.Fatalf("device 3 TLS dial failed: %v", err)
+		}
+		defer tconn.Close()
+
+		init3, st3, _ := proto.BuildHandshakeInit(cliPriv, srvPub, psk, 0, 1, proto.CipherAES256GCM, proto.FlagTLSTransport)
+		if err := transport.WriteFrame(tconn, init3); err != nil {
+			t.Fatal(err)
+		}
+		br3 := bufio.NewReader(tconn)
+		buf3 := make([]byte, 2048)
+		_ = tconn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		n3, err := transport.ReadFrame(br3, buf3, 0)
+		if err != nil {
+			t.Fatalf("device 3 TLS handshake resp failed: %v", err)
+		}
+		cfg3, _, err := proto.ParseHandshakeResp(buf3[:n3], st3)
+		if err != nil {
+			t.Fatalf("device 3 parse resp failed: %v", err)
+		}
+		if assignedIPs[cfg3.ClientIP] {
+			t.Fatalf("IP collision for device 3: %v", cfg3.ClientIP)
+		}
+		assignedIPs[cfg3.ClientIP] = true
+		t.Logf("Device 3 (TLS 1.3) connected concurrently with unique IP %d.%d.%d.%d (session=%08x)",
+			cfg3.ClientIP[0], cfg3.ClientIP[1], cfg3.ClientIP[2], cfg3.ClientIP[3], cfg3.SessionID)
+
+		// Now verify ALL 3 devices simultaneously pass real traffic to 1.1.1.1 without kicking each other off!
+		for idx, d := range udpDevs {
+			id := uint16(0x6100 + idx)
+			icmpReq := buildICMPEchoRequest(d.ip, [4]byte{1, 1, 1, 1}, id, 1)
+			wire, _ := d.sess.EncryptPacket(make([]byte, 0, 2048), proto.PacketData, 0, icmpReq)
+			if _, err := d.conn.Write(wire); err != nil {
+				t.Fatal(err)
+			}
+			buf := make([]byte, 2048)
+			decBuf := make([]byte, 0, 2048)
+			got := false
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				_ = d.conn.SetReadDeadline(deadline)
+				rn, err := d.conn.Read(buf)
+				if err != nil {
+					break
+				}
+				plain, typ, _, err := d.sess.DecryptPacket(decBuf, buf[:rn])
+				if err == nil && typ == proto.PacketData && len(plain) >= 28 && plain[9] == 1 && plain[20] == 0 && binary.BigEndian.Uint16(plain[24:26]) == id {
+					got = true
+					break
+				}
+			}
+			if !got {
+				t.Fatalf("device %d (UDP) failed concurrent ping after 3 devices connected!", idx+1)
+			}
+			t.Logf("Device %d (UDP, %d.%d.%d.%d) concurrent ping to 1.1.1.1 OK!", idx+1, d.ip[0], d.ip[1], d.ip[2], d.ip[3])
+		}
+
+		// Device 3 (TLS 1.3) concurrent ping
+		icmp3 := buildICMPEchoRequest(cfg3.ClientIP, [4]byte{1, 1, 1, 1}, 0x6199, 1)
+		frame3 := make([]byte, proto.TLSDataHeaderSize+len(icmp3))
+		frame3[0] = proto.PacketTLSData
+		binary.BigEndian.PutUint32(frame3[2:6], cfg3.SessionID)
+		copy(frame3[6:], icmp3)
+		if err := transport.WriteFrame(tconn, frame3); err != nil {
+			t.Fatal(err)
+		}
+		got3 := false
+		deadline3 := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline3) {
+			_ = tconn.SetReadDeadline(deadline3)
+			rn, err := transport.ReadFrame(br3, buf3, 0)
+			if err != nil {
+				break
+			}
+			if rn >= proto.TLSDataHeaderSize+28 && buf3[0] == proto.PacketTLSData {
+				ipPkt := buf3[proto.TLSDataHeaderSize:rn]
+				if ipPkt[9] == 1 && ipPkt[20] == 0 && binary.BigEndian.Uint16(ipPkt[24:26]) == 0x6199 {
+					got3 = true
+					break
+				}
+			}
+		}
+		if !got3 {
+			t.Fatalf("device 3 (TLS 1.3) failed concurrent ping!")
+		}
+		t.Logf("Device 3 (TLS 1.3, %d.%d.%d.%d) concurrent ping to 1.1.1.1 OK!", cfg3.ClientIP[0], cfg3.ClientIP[1], cfg3.ClientIP[2], cfg3.ClientIP[3])
+
+		// Cleanly disconnect all 3 devices so IP leases return to pool
+		for _, d := range udpDevs {
+			disc, _ := d.sess.EncryptPacket(make([]byte, 0, 64), proto.PacketDisconnect, 0, nil)
+			_, _ = d.conn.Write(disc)
+		}
+		var disc3 [proto.TLSDataHeaderSize]byte
+		disc3[0] = proto.PacketDisconnect
+		binary.BigEndian.PutUint32(disc3[2:6], cfg3.SessionID)
+		_ = transport.WriteFrame(tconn, disc3[:])
+	})
 }

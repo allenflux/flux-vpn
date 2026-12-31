@@ -51,11 +51,9 @@ type ServerConfig struct {
 }
 
 type peerRecord struct {
-	Name            string
-	PubKey          [proto.KeySize]byte
-	AssignedIP      [4]byte
-	lastHandshakeMu sync.Mutex
-	lastHandshakeTS int64
+	Name        string
+	PubKey      [proto.KeySize]byte
+	PreferredIP [4]byte // Optional preferred IP; multi-device sessions dynamically lease from IPPool
 }
 
 type Server struct {
@@ -69,6 +67,12 @@ type Server struct {
 
 	peers    map[[proto.KeySize]byte]*peerRecord
 	sessions *proto.SessionTable
+	ipPool   *proto.IPPool
+
+	// Seen ephemeral public keys cache blocks handshake replay within MaxHandshakeSkew
+	// while allowing multiple devices sharing the same client-profile.json to connect concurrently.
+	seenMu         sync.Mutex
+	seenEphemerals map[[proto.KeySize]byte]time.Time
 
 	tunDevs  []tun.Device
 	udpConns []*net.UDPConn
@@ -156,35 +160,42 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	}
 	ones, _ := ipNet.Mask.Size()
 
+	ipPool, err := proto.NewIPPool(cfg.ServerCIDR)
+	if err != nil {
+		return nil, fmt.Errorf("init ip pool: %w", err)
+	}
+
 	peers := make(map[[proto.KeySize]byte]*peerRecord, len(cfg.Peers))
 	for _, p := range cfg.Peers {
 		pk, err := proto.DecodeKey(p.PublicKey)
 		if err != nil {
 			return nil, fmt.Errorf("peer %s invalid public key: %w", p.Name, err)
 		}
-		pip := net.ParseIP(p.IP).To4()
-		if pip == nil {
-			return nil, fmt.Errorf("peer %s invalid IPv4: %s", p.Name, p.IP)
-		}
 		var ipArr [4]byte
-		copy(ipArr[:], pip)
+		if p.IP != "" {
+			if pip := net.ParseIP(p.IP).To4(); pip != nil {
+				copy(ipArr[:], pip)
+			}
+		}
 		peers[pk] = &peerRecord{
-			Name:       p.Name,
-			PubKey:     pk,
-			AssignedIP: ipArr,
+			Name:        p.Name,
+			PubKey:      pk,
+			PreferredIP: ipArr,
 		}
 	}
 
 	s := &Server{
-		cfg:        cfg,
-		privKey:    priv,
-		pubKey:     pub,
-		psk:        psk,
-		prefixLen:  uint8(ones),
-		subnetCIDR: ipNet.String(),
-		peers:      peers,
-		sessions:   proto.NewSessionTable(),
-		startTime:  time.Now(),
+		cfg:            cfg,
+		privKey:        priv,
+		pubKey:         pub,
+		psk:            psk,
+		prefixLen:      uint8(ones),
+		subnetCIDR:     ipNet.String(),
+		peers:          peers,
+		sessions:       proto.NewSessionTable(),
+		ipPool:         ipPool,
+		seenEphemerals: make(map[[proto.KeySize]byte]time.Time),
+		startTime:      time.Now(),
 	}
 	copy(s.serverIP[:], ip4)
 	return s, nil
@@ -428,8 +439,9 @@ func (s *Server) udpReadLoop(ctx context.Context, conn *net.UDPConn) {
 				}
 
 			case proto.PacketDisconnect:
-				log.Printf("peer %s (session %08x) disconnected cleanly via UDP", sess.PeerName, sess.SessionID)
-				s.sessions.Delete(sess.SessionID)
+				log.Printf("peer %s (session %08x ip=%d.%d.%d.%d) disconnected cleanly via UDP",
+					sess.PeerName, sess.SessionID, sess.AssignedIP[0], sess.AssignedIP[1], sess.AssignedIP[2], sess.AssignedIP[3])
+				s.evictSession(sess.SessionID)
 			}
 		}
 	}
@@ -576,11 +588,29 @@ func (s *Server) handleTLSConn(ctx context.Context, rawConn net.Conn, tlsCfg *tl
 			}
 
 		case proto.PacketDisconnect:
-			log.Printf("peer %s (session %08x) disconnected cleanly via TLS 1.3", sess.PeerName, sess.SessionID)
-			s.sessions.Delete(sess.SessionID)
+			log.Printf("peer %s (session %08x ip=%d.%d.%d.%d) disconnected cleanly via TLS 1.3",
+				sess.PeerName, sess.SessionID, sess.AssignedIP[0], sess.AssignedIP[1], sess.AssignedIP[2], sess.AssignedIP[3])
+			s.evictSession(sess.SessionID)
 			return
 		}
 	}
+}
+
+func (s *Server) evictSession(sessionID uint32) {
+	if removed := s.sessions.Delete(sessionID); removed != nil {
+		s.ipPool.Release(removed.AssignedIP, removed.SessionID)
+	}
+}
+
+func (s *Server) recordEphemeral(ephPub [proto.KeySize]byte) bool {
+	now := time.Now()
+	s.seenMu.Lock()
+	defer s.seenMu.Unlock()
+	if _, exists := s.seenEphemerals[ephPub]; exists {
+		return false
+	}
+	s.seenEphemerals[ephPub] = now
+	return true
 }
 
 func (s *Server) handleHandshake(pkt []byte, udpAddr *net.UDPAddr, isTLS bool) ([]byte, *proto.Session, error) {
@@ -594,14 +624,12 @@ func (s *Server) handleHandshake(pkt []byte, udpAddr *net.UDPAddr, isTLS bool) (
 		return nil, nil, proto.ErrUnknownPeer
 	}
 
-	// Enforce strictly monotonic handshake timestamp per peer to block replay
-	peer.lastHandshakeMu.Lock()
-	if parsed.TimestampNano <= peer.lastHandshakeTS {
-		peer.lastHandshakeMu.Unlock()
+	// Block handshake replay using seen-ephemeral cache + ±120s timestamp window.
+	// Unlike per-peer monotonic timestamps, this allows multiple devices with slight clock
+	// skew sharing the exact same client-profile.json to authenticate concurrently.
+	if !s.recordEphemeral(parsed.ClientEphPub) {
 		return nil, nil, proto.ErrHandshakeReplay
 	}
-	peer.lastHandshakeTS = parsed.TimestampNano
-	peer.lastHandshakeMu.Unlock()
 
 	negotiatedCipher := parsed.RequestedCipher
 	if negotiatedCipher != proto.CipherChaCha20Poly1305 && negotiatedCipher != proto.CipherAES256GCM {
@@ -611,20 +639,28 @@ func (s *Server) handleHandshake(pkt []byte, udpAddr *net.UDPAddr, isTLS bool) (
 	// Check if this is an in-place hitless rekey for an existing session
 	var sess *proto.Session
 	var sessID uint32
+	var assignedIP [4]byte
 	if parsed.SessionHint != 0 {
 		if existing := s.sessions.LookupByID(parsed.SessionHint); existing != nil && existing.PeerPub == peer.PubKey {
 			sess = existing
 			sessID = existing.SessionID
+			assignedIP = existing.AssignedIP
 		}
 	}
-	if sessID == 0 {
+	if sess == nil {
 		sessID = randomSessionID()
+		var allocErr error
+		assignedIP, allocErr = s.ipPool.Allocate(sessID, peer.PreferredIP)
+		if allocErr != nil {
+			log.Printf("IP pool exhausted for peer=%s: %v", peer.Name, allocErr)
+			return nil, nil, allocErr
+		}
 	}
 
 	respCfg := proto.HandshakeRespConfig{
 		SessionID:        sessID,
 		KeyID:            parsed.KeyID,
-		ClientIP:         peer.AssignedIP,
+		ClientIP:         assignedIP,
 		ServerIP:         s.serverIP,
 		SubnetPrefixLen:  s.prefixLen,
 		MTU:              uint16(s.cfg.MTU),
@@ -634,11 +670,17 @@ func (s *Server) handleHandshake(pkt []byte, udpAddr *net.UDPAddr, isTLS bool) (
 
 	respPkt, keys, err := proto.BuildHandshakeResp(parsed, s.privKey, s.pubKey, s.psk, respCfg)
 	if err != nil {
+		if sess == nil {
+			s.ipPool.Release(assignedIP, sessID)
+		}
 		return nil, nil, err
 	}
 
 	slot, err := proto.NewCipherSlot(parsed.KeyID, negotiatedCipher, keys.ServerToClient, keys.ClientToServer)
 	if err != nil {
+		if sess == nil {
+			s.ipPool.Release(assignedIP, sessID)
+		}
 		return nil, nil, err
 	}
 
@@ -652,7 +694,7 @@ func (s *Server) handleHandshake(pkt []byte, udpAddr *net.UDPAddr, isTLS bool) (
 		return respPkt, sess, nil
 	}
 
-	sess = proto.NewSession(sessID, peer.Name, peer.PubKey, peer.AssignedIP, uint16(s.cfg.MTU), slot)
+	sess = proto.NewSession(sessID, peer.Name, peer.PubKey, assignedIP, uint16(s.cfg.MTU), slot)
 	if udpAddr != nil {
 		sess.SetUDPAddr(udpAddr)
 	}
@@ -663,7 +705,7 @@ func (s *Server) handleHandshake(pkt []byte, udpAddr *net.UDPAddr, isTLS bool) (
 		mode = "TLS-1.3"
 	}
 	log.Printf("authenticated peer=%s ip=%d.%d.%d.%d session=%08x mode=%s cipher=%s",
-		peer.Name, peer.AssignedIP[0], peer.AssignedIP[1], peer.AssignedIP[2], peer.AssignedIP[3],
+		peer.Name, assignedIP[0], assignedIP[1], assignedIP[2], assignedIP[3],
 		sessID, mode, proto.CipherName(negotiatedCipher))
 	return respPkt, sess, nil
 }
@@ -679,10 +721,21 @@ func (s *Server) reaperLoop(ctx context.Context) {
 			cutoff := time.Now().Add(-5 * time.Minute).UnixNano()
 			for _, sess := range s.sessions.All() {
 				if sess.LastRxNano.Load() < cutoff {
-					log.Printf("evicting idle session %08x (peer=%s)", sess.SessionID, sess.PeerName)
-					s.sessions.Delete(sess.SessionID)
+					log.Printf("evicting idle session %08x (peer=%s ip=%d.%d.%d.%d)",
+						sess.SessionID, sess.PeerName, sess.AssignedIP[0], sess.AssignedIP[1], sess.AssignedIP[2], sess.AssignedIP[3])
+					s.evictSession(sess.SessionID)
 				}
 			}
+
+			// Prune seen-ephemeral cache beyond 2 * MaxHandshakeSkew
+			ephCutoff := time.Now().Add(-2 * proto.MaxHandshakeSkew)
+			s.seenMu.Lock()
+			for k, ts := range s.seenEphemerals {
+				if ts.Before(ephCutoff) {
+					delete(s.seenEphemerals, k)
+				}
+			}
+			s.seenMu.Unlock()
 		}
 	}
 }
@@ -696,15 +749,18 @@ func (s *Server) serveHealth(ctx context.Context) {
 			totalTx += sess.TxBytes.Load()
 			totalRx += sess.RxBytes.Load()
 		}
+		usedIPs, capIPs := s.ipPool.Stats()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":          "ok",
-			"uptime_sec":      int64(time.Since(s.startTime).Seconds()),
-			"active_sessions": len(all),
-			"total_tx_bytes":  totalTx,
-			"total_rx_bytes":  totalRx,
-			"tun_queues":      len(s.tunDevs),
-			"udp_workers":     len(s.udpConns),
+			"status":           "ok",
+			"uptime_sec":       int64(time.Since(s.startTime).Seconds()),
+			"active_sessions":  len(all),
+			"ip_pool_used":     usedIPs,
+			"ip_pool_capacity": capIPs,
+			"total_tx_bytes":   totalTx,
+			"total_rx_bytes":   totalRx,
+			"tun_queues":       len(s.tunDevs),
+			"udp_workers":      len(s.udpConns),
 		})
 	})
 
