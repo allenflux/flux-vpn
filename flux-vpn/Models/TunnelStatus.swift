@@ -9,17 +9,34 @@ nonisolated enum ConnectionState: String, Codable, Sendable {
 
     var displayTitle: String {
         switch self {
-        case .disconnected: return "Disconnected"
-        case .connecting: return "Connecting..."
-        case .connected: return "Protected"
-        case .reconnecting: return "Reconnecting..."
-        case .error: return "Connection Error"
+        case .disconnected: return "未连接"
+        case .connecting: return "正在建立加密隧道..."
+        case .connected: return "已加密保护"
+        case .reconnecting: return "正在自动重连..."
+        case .error: return "连接异常"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .disconnected: return "点击精灵球启动全局加密隧道"
+        case .connecting: return "正在执行 X25519 双向认证握手"
+        case .connected: return "全部外网流量已通过 VPS 加密转发"
+        case .reconnecting: return "隧道保活中，防止本地流量泄露"
+        case .error: return "请检查 VPS 状态或切换至 TLS 1.3 模式"
         }
     }
 
     var isActive: Bool {
         self == .connected || self == .connecting || self == .reconnecting
     }
+}
+
+nonisolated struct ExitIPInfo: Equatable, Sendable {
+    let ip: String
+    let location: String
+    let isp: String
+    let checkedAt: Date
 }
 
 nonisolated struct TunnelStatus: Codable, Equatable, Sendable {

@@ -9,15 +9,15 @@ nonisolated enum TransportMode: String, Codable, CaseIterable, Identifiable, Sen
 
     var displayName: String {
         switch self {
-        case .auto: return "Auto (UDP + TLS 1.3)"
-        case .udp: return "UDP Only (Fastest)"
-        case .tls: return "TLS 1.3 TCP (Anti-Block)"
+        case .auto: return "智能自动（UDP 优先 + TLS 1.3 回退）"
+        case .udp: return "仅 UDP 通道（极致低延迟）"
+        case .tls: return "仅 TLS 1.3 TCP（强穿透防封锁）"
         }
     }
 
     var shortLabel: String {
         switch self {
-        case .auto: return "Auto"
+        case .auto: return "智能自动"
         case .udp: return "UDP"
         case .tls: return "TLS 1.3"
         }
@@ -32,8 +32,15 @@ nonisolated enum CipherSuite: String, Codable, CaseIterable, Identifiable, Senda
 
     var displayName: String {
         switch self {
-        case .aes256gcm: return "AES-256-GCM (HW Accelerated)"
-        case .chacha20: return "ChaCha20-Poly1305"
+        case .aes256gcm: return "AES-256-GCM（硬件加速，推荐）"
+        case .chacha20: return "ChaCha20-Poly1305（RFC 8439）"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .aes256gcm: return "AES-256-GCM"
+        case .chacha20: return "ChaCha20"
         }
     }
 }
@@ -73,7 +80,7 @@ nonisolated struct VPNProfile: Codable, Equatable, Sendable {
 
     static var empty: VPNProfile {
         VPNProfile(
-            name: "My VPS",
+            name: "我的 VPS 节点",
             serverHost: "",
             udpPort: 4433,
             tlsPort: 4433,

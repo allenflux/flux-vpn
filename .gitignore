@@ -4,6 +4,7 @@
 xcuserdata/
 DerivedData/
 build/
+dist/
 *.xcarchive
 *.ipa
 *.dSYM.zip

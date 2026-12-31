@@ -4,8 +4,18 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CORE_DIR="${ROOT_DIR}/core"
 RES_DIR="${ROOT_DIR}/flux-vpn/Resources"
-DERIVED_DIR="${ROOT_DIR}/build"
+DERIVED_DIR="$(mktemp -d /tmp/flux-vpn-build.XXXXXX)"
 INSTALL_APP="/Applications/FluxVPN.app"
+LSREG="/System/Library/Frameworks/CoreServices.framework/Versions/Current/Frameworks/LaunchServices.framework/Versions/Current/Support/lsregister"
+
+cleanup() {
+  # Unregister temporary build apps so Spotlight never shows duplicate entries
+  if [ -x "${LSREG}" ]; then
+    find "${DERIVED_DIR}" -maxdepth 5 -name "*.app" -exec "${LSREG}" -u {} \; 2>/dev/null || true
+  fi
+  rm -rf "${DERIVED_DIR}"
+}
+trap cleanup EXIT
 
 echo "[1/4] Building macOS utun daemon (flux-vpnd)..."
 mkdir -p "${RES_DIR}"
@@ -28,15 +38,25 @@ if [ ! -d "${BUILT_APP}" ]; then
   exit 1
 fi
 
-echo "[3/4] Verifying embedded flux-vpnd binary..."
+echo "[3/4] Verifying embedded daemon and AppIcon..."
 ls -lh "${BUILT_APP}/Contents/Resources/flux-vpnd"
+ls -lh "${BUILT_APP}/Contents/Resources/AppIcon.icns" || true
 
 if [ "${1:-}" = "--install" ]; then
   echo "[4/4] Installing to ${INSTALL_APP}..."
+  osascript -e 'tell application "FluxVPN" to quit' 2>/dev/null || true
+  sleep 0.5
   rm -rf "${INSTALL_APP}"
   cp -R "${BUILT_APP}" "${INSTALL_APP}"
+  if [ -x "${LSREG}" ]; then
+    "${LSREG}" -f -R -trusted "${INSTALL_APP}" 2>/dev/null || true
+  fi
   echo "[+] Installed: ${INSTALL_APP}"
 else
-  echo "[4/4] Build complete: ${BUILT_APP}"
-  echo "      Run with --install to copy directly to ${INSTALL_APP}"
+  OUT_DIR="${ROOT_DIR}/dist"
+  mkdir -p "${OUT_DIR}"
+  rm -rf "${OUT_DIR}/FluxVPN.app"
+  cp -R "${BUILT_APP}" "${OUT_DIR}/FluxVPN.app"
+  echo "[4/4] Build complete: ${OUT_DIR}/FluxVPN.app"
+  echo "      Run with --install to install directly into ${INSTALL_APP}"
 fi
