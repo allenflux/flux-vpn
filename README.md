@@ -73,7 +73,7 @@ curl -s http://127.0.0.1:9900/healthz
 
 ### 环境要求
 - macOS（Apple Silicon M 系列；如为 Intel Mac 请将构建脚本中 `GOARCH=arm64` 改为 `amd64`）
-- **Go 1.24+**（未安装可执行：`brew install go`）
+- **Go 1.24+**（自动工具链会拉取 `go.mod` 所需的 Go 1.26；未安装可执行：`brew install go`）
 - **Xcode**（含 `xcodebuild` 命令行工具）
 
 ### 方式一：源码一键编译并安装到「应用程序」（推荐）

@@ -1,7 +1,7 @@
 module github.com/allenflux/flux-vpn/core
 
-go 1.24.0
+go 1.26.0
 
-require golang.org/x/crypto v0.36.0
+require golang.org/x/crypto v0.62.0
 
-require golang.org/x/sys v0.31.0
+require golang.org/x/sys v0.51.0
