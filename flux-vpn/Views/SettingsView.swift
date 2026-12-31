@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Bindable var vpn: VPNManager
     @State private var showSecrets = false
     @State private var showFileImporter = false
+    @State private var isDropTargeted = false
 
     private var dnsBinding: Binding<String> {
         Binding(
@@ -22,172 +23,219 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                // Header with completeness badge & quick import
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 10) {
                             Text("节点与加密设置")
-                                .font(.title2.bold())
+                                .font(.system(size: 22, weight: .bold, design: .rounded))
+
                             Label(
-                                vpn.profile.isConfigured ? "配置完整" : "缺少密钥",
+                                vpn.profile.isConfigured ? "配置就绪" : "待导入密钥",
                                 systemImage: vpn.profile.isConfigured ? "checkmark.seal.fill" : "exclamationmark.circle.fill"
                             )
                             .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
                             .background((vpn.profile.isConfigured ? Color.green : Color.orange).opacity(0.15), in: Capsule())
                             .foregroundStyle(vpn.profile.isConfigured ? .green : .orange)
+
+                            if vpn.hasUnsavedProfileChanges {
+                                Text("有未保存修改")
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color.orange.opacity(0.15), in: Capsule())
+                                    .foregroundStyle(.orange)
+                            }
                         }
-                        Text("管理 VPS 连接地址、双模传输策略、X25519 / PSK 密钥与 TLS 1.3 SPKI 证书固定。")
+                        Text("支持直接将 client-profile.json 拖入此窗口导入；多台 Mac 可共用同一份配置文件同时在线。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+
                     Spacer()
-                    Button {
-                        showFileImporter = true
-                    } label: {
-                        Label("导入 JSON", systemImage: "square.and.arrow.down")
-                    }
-                    Button {
-                        if let str = NSPasteboard.general.string(forType: .string) {
-                            vpn.importProfileJSON(str)
+
+                    HStack(spacing: 8) {
+                        Button {
+                            showFileImporter = true
+                        } label: {
+                            Label("导入 JSON", systemImage: "square.and.arrow.down")
                         }
-                    } label: {
-                        Label("粘贴配置", systemImage: "doc.on.clipboard")
+                        Button {
+                            if let str = NSPasteboard.general.string(forType: .string) {
+                                vpn.importProfileJSON(str)
+                            } else {
+                                vpn.showToast("剪贴板为空", isError: true)
+                            }
+                        } label: {
+                            Label("粘贴配置", systemImage: "doc.on.clipboard")
+                        }
                     }
                 }
 
-                GroupBox("VPS 服务端地址") {
-                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
-                        GridRow {
-                            Text("节点备注").foregroundStyle(.secondary)
-                            TextField("我的 VPS 节点", text: $vpn.profile.name)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                        GridRow {
-                            Text("VPS IP / 域名").foregroundStyle(.secondary)
-                            TextField("203.0.113.10", text: $vpn.profile.serverHost)
-                                .font(.system(.body, design: .monospaced))
-                                .textFieldStyle(.roundedBorder)
-                        }
-                        GridRow {
-                            Text("监听端口").foregroundStyle(.secondary)
-                            HStack {
-                                TextField("UDP 端口", value: $vpn.profile.udpPort, format: .number)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 96)
-                                Text("UDP").font(.caption).foregroundStyle(.secondary)
-                                Spacer().frame(width: 16)
-                                TextField("TLS 端口", value: $vpn.profile.tlsPort, format: .number)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 96)
-                                Text("TLS 1.3 TCP").font(.caption).foregroundStyle(.secondary)
-                                Spacer()
-                            }
-                        }
-                    }
-                    .padding(6)
-                }
-
-                GroupBox("传输与性能优化") {
-                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
-                        GridRow {
-                            Text("传输模式").foregroundStyle(.secondary)
-                            Picker("", selection: $vpn.profile.transportMode) {
-                                ForEach(TransportMode.allCases) { m in
-                                    Text(m.displayName).tag(m.rawValue)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                        }
-                        GridRow {
-                            Text("AEAD 加密算法").foregroundStyle(.secondary)
-                            Picker("", selection: $vpn.profile.cipher) {
-                                ForEach(CipherSuite.allCases) { c in
-                                    Text(c.displayName).tag(c.rawValue)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                        }
-                        GridRow {
-                            Text("隧道 MTU").foregroundStyle(.secondary)
-                            HStack {
-                                TextField("1380", value: $vpn.profile.mtu, format: .number)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 96)
-                                Text("推荐 1380（已自动开启双向 TCP MSS 钳制防分片）")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Button("恢复推荐值") {
-                                    vpn.profile.mtu = 1380
-                                    vpn.profile.cipher = CipherSuite.aes256gcm.rawValue
-                                    vpn.profile.transportMode = TransportMode.auto.rawValue
-                                    vpn.profile.dnsServers = ["1.1.1.1", "8.8.8.8"]
-                                    vpn.showToast("已恢复高性能推荐参数")
-                                }
-                                .controlSize(.small)
-                            }
-                        }
-                        GridRow {
-                            Text("隧道 DNS").foregroundStyle(.secondary)
-                            TextField("1.1.1.1, 8.8.8.8", text: dnsBinding)
-                                .font(.system(.body, design: .monospaced))
-                                .textFieldStyle(.roundedBorder)
-                        }
-                    }
-                    .padding(6)
-                }
-
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("加密密钥与证书固定")
-                                .font(.headline)
-                            Spacer()
-                            Toggle("显示明文密钥", isOn: $showSecrets)
-                                .toggleStyle(.switch)
-                                .controlSize(.small)
-                        }
-                        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
-                            GridRow {
-                                Text("服务端公钥").foregroundStyle(.secondary)
-                                keyField($vpn.profile.serverPubKey, placeholder: "Base64 X25519 Server Public Key")
-                            }
-                            GridRow {
-                                Text("客户端私钥").foregroundStyle(.secondary)
-                                keyField($vpn.profile.clientPrivKey, placeholder: "Base64 X25519 Client Private Key")
-                            }
-                            GridRow {
-                                Text("预共享密钥 PSK").foregroundStyle(.secondary)
-                                keyField($vpn.profile.psk, placeholder: "Base64 256-bit PSK")
-                            }
-                            GridRow {
-                                Text("TLS SPKI Pin").foregroundStyle(.secondary)
-                                keyField($vpn.profile.tlsSPKIPin, placeholder: "Hex SHA-256 SPKI Pin")
-                            }
-                        }
-                    }
-                    .padding(6)
-                }
-
-                GroupBox("本地隧道引擎（flux-vpnd）") {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(vpn.daemonInstalled ? Color.green : Color.orange)
-                                    .frame(width: 8, height: 8)
-                                Text(vpn.daemonInstalled ? "运行正常（v\(vpn.status.daemonVersion)）" : "未安装")
-                                    .font(.subheadline.weight(.medium))
-                            }
-                            Text("作为系统 LaunchDaemon 管理 utun 虚拟网卡与防泄漏路由，安装一次后日常使用免密码。")
+                // Drag & drop onboarding box when empty
+                if !vpn.profile.isConfigured {
+                    HStack(spacing: 14) {
+                        Image(systemName: "tray.and.arrow.down.fill")
+                            .font(.title2)
+                            .foregroundStyle(.cyan)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("拖入 client-profile.json 快速完成配置")
+                                .font(.subheadline.weight(.semibold))
+                            Text("从 VPS `/opt/flux-vpn/deploy/config/client-profile.json` 获取配置文件，拖进来即可自动填入所有密钥与 SPKI 证书固定。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button(vpn.daemonInstalled ? "重新安装" : "安装引擎") {
+                    }
+                    .padding(14)
+                    .background(Color.cyan.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.cyan.opacity(0.35), style: StrokeStyle(lineWidth: 1.2, dash: [6, 4]))
+                    )
+                }
+
+                // Card 1: VPS Endpoint
+                settingsCard(
+                    title: "VPS 节点地址",
+                    subtitle: "服务端公网 IP 与 UDP / TLS 1.3 双通道端口",
+                    icon: "server.rack",
+                    tint: .cyan
+                ) {
+                    formRow("节点备注") {
+                        TextField("我的 VPS 节点", text: $vpn.profile.name)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    formRow("VPS IP / 域名") {
+                        TextField("203.0.113.10", text: $vpn.profile.serverHost)
+                            .font(.system(.body, design: .monospaced))
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    formRow("双模端口") {
+                        HStack(spacing: 10) {
+                            TextField("4433", value: $vpn.profile.udpPort, format: .number)
+                                .font(.system(.body, design: .monospaced))
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 96)
+                            Text("UDP 主通道")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+
+                            Spacer().frame(width: 12)
+
+                            TextField("4433", value: $vpn.profile.tlsPort, format: .number)
+                                .font(.system(.body, design: .monospaced))
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 96)
+                            Text("TLS 1.3 备用")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                    }
+                }
+
+                // Card 2: Transport & Performance
+                settingsCard(
+                    title: "传输协议与性能调优",
+                    subtitle: "硬件加速 AEAD 算法、防分片 MTU 与防泄漏隧道 DNS",
+                    icon: "bolt.fill",
+                    tint: Color(red: 1.00, green: 0.78, blue: 0.18),
+                    trailing: {
+                        Button("恢复推荐参数") {
+                            vpn.profile.mtu = 1380
+                            vpn.profile.cipher = CipherSuite.aes256gcm.rawValue
+                            vpn.profile.transportMode = TransportMode.auto.rawValue
+                            vpn.profile.dnsServers = ["1.1.1.1", "8.8.8.8"]
+                            vpn.showToast("已恢复高性能推荐参数")
+                        }
+                        .controlSize(.small)
+                    }
+                ) {
+                    formRow("默认传输模式") {
+                        Picker("", selection: $vpn.profile.transportMode) {
+                            ForEach(TransportMode.allCases) { m in
+                                Text(m.displayName).tag(m.rawValue)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    formRow("AEAD 加密算法") {
+                        Picker("", selection: $vpn.profile.cipher) {
+                            ForEach(CipherSuite.allCases) { c in
+                                Text(c.displayName).tag(c.rawValue)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    formRow("隧道 MTU") {
+                        HStack(spacing: 10) {
+                            TextField("1380", value: $vpn.profile.mtu, format: .number)
+                                .font(.system(.body, design: .monospaced))
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 96)
+                            Text("推荐 1380（两端已自动开启 TCP MSS 钳制，避免 PMTU 黑洞）")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                    }
+                    formRow("隧道 DNS") {
+                        TextField("1.1.1.1, 8.8.8.8", text: dnsBinding)
+                            .font(.system(.body, design: .monospaced))
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+
+                // Card 3: Cryptographic Credentials
+                settingsCard(
+                    title: "加密密钥与证书固定",
+                    subtitle: "X25519 双向认证密钥、256-bit PSK 与 TLS 1.3 SPKI Pin",
+                    icon: "key.fill",
+                    tint: Color(red: 0.45, green: 0.52, blue: 1.0),
+                    trailing: {
+                        Toggle("显示明文", isOn: $showSecrets)
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                ) {
+                    formRow("服务端公钥") {
+                        keyField($vpn.profile.serverPubKey, placeholder: "Base64 X25519 Server Public Key")
+                    }
+                    formRow("客户端私钥") {
+                        keyField($vpn.profile.clientPrivKey, placeholder: "Base64 X25519 Client Private Key")
+                    }
+                    formRow("预共享密钥 PSK") {
+                        keyField($vpn.profile.psk, placeholder: "Base64 256-bit PSK")
+                    }
+                    formRow("TLS SPKI Pin") {
+                        keyField($vpn.profile.tlsSPKIPin, placeholder: "Hex SHA-256 SPKI Pin")
+                    }
+                }
+
+                // Card 4: Local Privileged Daemon
+                settingsCard(
+                    title: "本地隧道守护引擎（flux-vpnd）",
+                    subtitle: "系统级 utun 管理进程，安装一次后日常一键连接免密",
+                    icon: "cpu.fill",
+                    tint: vpn.daemonInstalled ? Color(red: 0.10, green: 0.86, blue: 0.68) : .orange
+                ) {
+                    HStack(spacing: 12) {
+                        HStack(spacing: 7) {
+                            Circle()
+                                .fill(vpn.daemonInstalled ? Color.green : Color.orange)
+                                .frame(width: 8, height: 8)
+                            Text(vpn.daemonInstalled ? "运行正常 · 版本 v\(vpn.status.daemonVersion)" : "尚未安装")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        Spacer()
+                        Button(vpn.daemonInstalled ? "重新安装 / 更新" : "立即安装引擎") {
                             Task { await vpn.installService() }
                         }
                         .disabled(vpn.isInstallingHelper)
@@ -198,15 +246,15 @@ struct SettingsView: View {
                             .disabled(vpn.isBusy)
                         }
                     }
-                    .padding(6)
                 }
 
-                HStack {
+                // Footer action bar
+                HStack(spacing: 10) {
                     Button {
                         if let exported = try? ProfileStore.exportJSON(vpn.profile) {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(exported, forType: .string)
-                            vpn.showToast("已复制节点配置 JSON 到剪贴板")
+                            vpn.showToast("已复制完整 JSON 配置到剪贴板")
                         }
                     } label: {
                         Label("复制配置 JSON", systemImage: "doc.on.doc")
@@ -218,11 +266,12 @@ struct SettingsView: View {
                         vpn.saveProfile()
                     }
                     .buttonStyle(.bordered)
+                    .disabled(!vpn.hasUnsavedProfileChanges)
 
                     if vpn.status.connectionState.isActive {
-                        Button("保存并重连") {
+                        Button("保存并重新连接") {
                             vpn.saveProfile(silent: true)
-                            vpn.showToast("正在应用新配置并重连...")
+                            vpn.showToast("正在应用配置并重连...")
                             Task {
                                 await vpn.disconnect()
                                 await vpn.connect()
@@ -231,8 +280,28 @@ struct SettingsView: View {
                         .buttonStyle(.borderedProminent)
                     }
                 }
+                .padding(.top, 2)
             }
             .padding(22)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.cyan, style: StrokeStyle(lineWidth: 2.5, dash: [8, 6]))
+                .background(Color.cyan.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(10)
+                .opacity(isDropTargeted ? 1 : 0)
+                .allowsHitTesting(false)
+        )
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            guard let provider = providers.first else { return false }
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                guard let data = item as? Data,
+                      let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
+                Task { @MainActor in
+                    vpn.importProfileFile(url)
+                }
+            }
+            return true
         }
         .fileImporter(
             isPresented: $showFileImporter,
@@ -240,25 +309,89 @@ struct SettingsView: View {
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                if let text = try? String(contentsOf: url, encoding: .utf8) {
-                    vpn.importProfileJSON(text)
-                }
+                vpn.importProfileFile(url)
             }
+        }
+    }
+
+    private func settingsCard<Content: View, Trailing: View>(
+        title: String,
+        subtitle: String,
+        icon: String,
+        tint: Color,
+        @ViewBuilder trailing: () -> Trailing = { EmptyView() },
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(tint.opacity(0.16))
+                        .frame(width: 30, height: 30)
+                    Image(systemName: icon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(tint)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                trailing()
+            }
+
+            Divider().opacity(0.45)
+
+            VStack(spacing: 11) {
+                content()
+            }
+        }
+        .padding(16)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private func formRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(alignment: .center, spacing: 14) {
+            Text(label)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+                .frame(width: 112, alignment: .trailing)
+            content()
         }
     }
 
     @ViewBuilder
     private func keyField(_ text: Binding<String>, placeholder: String) -> some View {
-        if showSecrets {
-            TextField(placeholder, text: text)
-                .font(.system(.body, design: .monospaced))
-                .textFieldStyle(.roundedBorder)
-        } else {
-            SecureField(placeholder, text: text)
-                .font(.system(.body, design: .monospaced))
-                .textFieldStyle(.roundedBorder)
+        HStack(spacing: 6) {
+            Group {
+                if showSecrets {
+                    TextField(placeholder, text: text)
+                } else {
+                    SecureField(placeholder, text: text)
+                }
+            }
+            .font(.system(size: 12, design: .monospaced))
+            .textFieldStyle(.roundedBorder)
+
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text.wrappedValue, forType: .string)
+                vpn.showToast("已复制到剪贴板")
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .font(.caption)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(text.wrappedValue.isEmpty)
+            .help("复制此字段")
         }
     }
 }

@@ -8,7 +8,7 @@ struct flux_vpnApp: App {
         Window("FluxVPN", id: "main") {
             ContentView(vpn: vpn)
         }
-        .defaultSize(width: 860, height: 630)
+        .defaultSize(width: 900, height: 650)
         .commands {
             CommandMenu("隧道控制") {
                 Button(vpn.status.connectionState.isActive ? "断开 VPN" : "连接 VPN") {
@@ -21,6 +21,15 @@ struct flux_vpnApp: App {
                 }
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(vpn.status.connectionState != .connected)
+
+                Divider()
+
+                Button("连接总览") { vpn.selectedTab = .dashboard }
+                    .keyboardShortcut("1", modifiers: .command)
+                Button("节点与安全") { vpn.selectedTab = .settings }
+                    .keyboardShortcut("2", modifiers: .command)
+                Button("运行日志") { vpn.selectedTab = .logs }
+                    .keyboardShortcut("3", modifiers: .command)
             }
         }
 

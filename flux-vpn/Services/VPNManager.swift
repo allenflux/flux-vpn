@@ -3,7 +3,9 @@ import Observation
 
 @Observable
 final class VPNManager {
+    var selectedTab: SidebarTab = .dashboard
     var profile: VPNProfile
+    var savedProfileSnapshot: VPNProfile
     var status: TunnelStatus = .disconnected
     var daemonInstalled: Bool = false
     var daemonOutdated: Bool = false
@@ -16,6 +18,7 @@ final class VPNManager {
     var speedHistory: [SpeedSample] = []
     var exitIP: ExitIPInfo?
     var isCheckingExitIP: Bool = false
+    var clockTick: Date = Date()
 
     private let client = DaemonClient()
     private var pollTask: Task<Void, Never>?
@@ -23,8 +26,14 @@ final class VPNManager {
     private var tickCount: Int = 0
     private var lastKnownState: ConnectionState = .disconnected
 
+    var hasUnsavedProfileChanges: Bool {
+        profile != savedProfileSnapshot
+    }
+
     init() {
-        self.profile = ProfileStore.load()
+        let loaded = ProfileStore.load()
+        self.profile = loaded
+        self.savedProfileSnapshot = loaded
         startPolling()
     }
 
@@ -44,6 +53,7 @@ final class VPNManager {
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { break }
+                self.clockTick = Date()
                 await self.refreshStatus()
                 try? await Task.sleep(for: .seconds(1))
             }
@@ -141,8 +151,9 @@ final class VPNManager {
     func saveProfile(silent: Bool = false) {
         do {
             try ProfileStore.save(profile)
+            savedProfileSnapshot = profile
             if !silent {
-                showToast("配置已保存")
+                showToast("节点配置已保存")
             }
         } catch {
             alertMessage = "保存配置失败：\(error.localizedDescription)"
@@ -154,11 +165,22 @@ final class VPNManager {
             let imported = try ProfileStore.parseJSON(text)
             self.profile = imported
             try ProfileStore.save(imported)
+            self.savedProfileSnapshot = imported
             alertMessage = nil
-            showToast("已导入节点配置：\(imported.serverHost)")
+            showToast("已导入节点：\(imported.serverHost)")
         } catch {
             alertMessage = "JSON 配置格式无效：\(error.localizedDescription)"
         }
+    }
+
+    func importProfileFile(_ url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            alertMessage = "无法读取配置文件：\(url.lastPathComponent)"
+            return
+        }
+        importProfileJSON(text)
     }
 
     func installService() async {
@@ -174,7 +196,7 @@ final class VPNManager {
                     daemonInstalled = true
                     daemonOutdated = false
                     await refreshStatus()
-                    showToast("本地隧道服务安装成功")
+                    showToast("本地隧道引擎安装成功")
                     return
                 }
             }
@@ -198,7 +220,7 @@ final class VPNManager {
             status = .disconnected
             logs = []
             exitIP = nil
-            showToast("已卸载本地隧道服务")
+            showToast("已卸载本地隧道引擎")
         } catch {
             alertMessage = error.localizedDescription
         }
@@ -214,7 +236,8 @@ final class VPNManager {
 
     func connect() async {
         guard profile.isConfigured else {
-            alertMessage = "请先在「节点与安全」中配置或导入你的 VPS 配置文件。"
+            selectedTab = .settings
+            alertMessage = "请先导入或填写你的 VPS 配置文件（client-profile.json）。"
             return
         }
 
@@ -260,7 +283,7 @@ final class VPNManager {
         saveProfile(silent: true)
 
         if status.connectionState.isActive {
-            showToast("正在切换至「\(mode.shortLabel)」模式并重连...")
+            showToast("正在切换至「\(mode.shortLabel)」通道并重连...")
             Task {
                 await disconnect()
                 await connect()
