@@ -1,0 +1,28 @@
+# macOS / Xcode
+.DS_Store
+*.xcuserdatad
+xcuserdata/
+DerivedData/
+build/
+*.xcarchive
+*.ipa
+*.dSYM.zip
+*.dSYM
+flux-vpn/Resources/flux-vpnd
+
+# Go build artifacts
+core/bin/
+*.test
+*.out
+
+# Secrets & deployment state (NEVER commit!)
+deploy/.env
+deploy/config/
+deploy/certs/
+*.key
+*.pem
+*secret*
+*credentials*
+client-profile.json
+server-config.json
+local-secrets/

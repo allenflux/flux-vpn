@@ -1,0 +1,32 @@
+services:
+  flux-vpn-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: flux-vpn-server:latest
+    container_name: flux-vpn-server
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      - FLUX_UDP_LISTEN=${FLUX_UDP_LISTEN:-0.0.0.0:4433}
+      - FLUX_TLS_LISTEN=${FLUX_TLS_LISTEN:-0.0.0.0:4433}
+      - FLUX_HEALTH_LISTEN=${FLUX_HEALTH_LISTEN:-127.0.0.1:9900}
+      - FLUX_OUT_IF=${FLUX_OUT_IF:-}
+      - GOMEMLIMIT=256MiB
+    volumes:
+      - ./config:/etc/fluxvpn:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9900/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
