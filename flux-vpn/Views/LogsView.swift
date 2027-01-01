@@ -20,10 +20,10 @@ private struct ParsedLogEntry: Identifiable {
 
         var dotColor: Color {
             switch self {
-            case .success: return Color(red: 0.10, green: 0.86, blue: 0.68)
-            case .warning: return Color(red: 1.00, green: 0.76, blue: 0.16)
-            case .error: return Color(red: 0.96, green: 0.30, blue: 0.36)
-            case .info: return Color.cyan.opacity(0.75)
+            case .success: return FluxTheme.emerald
+            case .warning: return FluxTheme.gold
+            case .error: return FluxTheme.coral
+            case .info: return FluxTheme.cyan.opacity(0.75)
             }
         }
     }
@@ -80,21 +80,24 @@ struct LogsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            Spacer().frame(height: 12)
+
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 10) {
                         Text("运行诊断日志")
-                            .font(.system(size: 22, weight: .bold, design: .rounded))
+                            .font(.system(size: 23, weight: .bold, design: .rounded))
+                            .foregroundStyle(FluxTheme.textPrimary)
                         Text("\(entries.count) 条")
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .padding(.horizontal, 8)
+                            .padding(.horizontal, 9)
                             .padding(.vertical, 3)
-                            .background(Color.primary.opacity(0.07), in: Capsule())
-                            .foregroundStyle(.secondary)
+                            .fluxWell(cornerRadius: 99)
+                            .foregroundStyle(FluxTheme.textSecondary)
                     }
                     Text("实时流式记录握手认证、UDP / TLS 1.3 容灾切换、无感密钥轮换与动态 IP 重连。")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(FluxTheme.textSecondary)
                 }
 
                 Spacer()
@@ -107,55 +110,77 @@ struct LogsView: View {
                 } label: {
                     Label("复制日志", systemImage: "doc.on.doc")
                 }
+                .buttonStyle(.bordered)
                 .disabled(entries.isEmpty)
             }
 
-            // Filter & Search toolbar
+            // Filter & Search Toolbar
             HStack(spacing: 12) {
-                Picker("", selection: $filterMode) {
+                HStack(spacing: 3) {
                     ForEach(LogFilterMode.allCases) { m in
-                        Text(m.rawValue).tag(m)
+                        let selected = filterMode == m
+                        Button {
+                            filterMode = m
+                        } label: {
+                            Text(m.rawValue)
+                                .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(selected ? FluxTheme.cardFillElevated : Color.clear)
+                                )
+                                .foregroundStyle(selected ? FluxTheme.textPrimary : FluxTheme.textTertiary)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 260)
+                .padding(3)
+                .fluxWell(cornerRadius: 10)
 
-                HStack(spacing: 6) {
+                HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
-                    TextField("过滤关键字（rekey / TLS / UDP / ip）", text: $searchText)
+                        .foregroundStyle(FluxTheme.textTertiary)
+                    TextField("搜索关键字（rekey / TLS / UDP / ip）", text: $searchText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
+                        .foregroundStyle(FluxTheme.textPrimary)
                     if !searchText.isEmpty {
                         Button {
                             searchText = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(FluxTheme.textTertiary)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .fluxWell(cornerRadius: 10)
 
                 Toggle("自动滚底", isOn: $autoScroll)
                     .toggleStyle(.checkbox)
                     .font(.caption)
+                    .foregroundStyle(FluxTheme.textSecondary)
             }
 
             if entries.isEmpty {
-                ContentUnavailableView(
-                    vpn.logs.isEmpty ? "暂无运行日志" : "没有匹配的日志记录",
-                    systemImage: "terminal",
-                    description: Text(vpn.daemonInstalled ? "启动 VPN 连接后将在此实时显示底层引擎日志。" : "请先在「连接总览」安装本地隧道引擎。")
-                )
+                VStack(spacing: 10) {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 32, weight: .light))
+                        .foregroundStyle(FluxTheme.textTertiary)
+                    Text(vpn.logs.isEmpty ? "暂无运行日志" : "没有匹配的日志记录")
+                        .font(.headline)
+                        .foregroundStyle(FluxTheme.textPrimary)
+                    Text(vpn.daemonInstalled ? "启动 VPN 连接后将在此实时展示底层隧道事件。" : "请先在「连接总览」安装本地隧道引擎。")
+                        .font(.caption)
+                        .foregroundStyle(FluxTheme.textSecondary)
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .fluxWell(cornerRadius: 16)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -169,28 +194,24 @@ struct LogsView: View {
 
                                     Text(entry.timestamp)
                                         .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 60, alignment: .leading)
+                                        .foregroundStyle(FluxTheme.textTertiary)
+                                        .frame(width: 62, alignment: .leading)
 
                                     Text(entry.message)
                                         .font(.system(size: 11.5, design: .monospaced))
-                                        .foregroundStyle(entry.level == .error ? Color(red: 1.0, green: 0.45, blue: 0.48) : (entry.level == .warning ? .orange : .primary))
+                                        .foregroundStyle(entry.level == .error ? FluxTheme.coral : (entry.level == .warning ? FluxTheme.gold : FluxTheme.textPrimary))
                                         .textSelection(.enabled)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
-                                .background(entry.id.isMultiple(of: 2) ? Color.clear : Color.primary.opacity(0.025))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 5.5)
+                                .background(entry.id.isMultiple(of: 2) ? Color.clear : Color.white.opacity(0.02))
                                 .id(entry.id)
                             }
                         }
                         .padding(.vertical, 8)
                     }
-                    .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
-                    )
+                    .fluxWell(cornerRadius: 16)
                     .onChange(of: entries.last?.id) { _, lastId in
                         if autoScroll, let lastId {
                             withAnimation(.easeOut(duration: 0.15)) {
@@ -201,6 +222,7 @@ struct LogsView: View {
                 }
             }
         }
-        .padding(22)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 24)
     }
 }

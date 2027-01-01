@@ -5,36 +5,37 @@ struct MenuBarView: View {
     let vpn: VPNManager
     @Environment(\.openWindow) private var openWindow
 
-    private var statusColor: Color {
-        switch vpn.status.connectionState {
-        case .connected: return Color(red: 0.10, green: 0.86, blue: 0.68)
-        case .connecting, .reconnecting: return Color(red: 1.00, green: 0.76, blue: 0.16)
-        case .error: return .red
-        case .disconnected: return .secondary
-        }
+    private var accent: Color {
+        FluxTheme.stateAccent(vpn.status.connectionState)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // Header with BrandIcon + status pill
+        VStack(alignment: .leading, spacing: 13) {
+            // Header
             HStack(spacing: 10) {
                 Image("BrandIcon")
                     .resizable()
                     .interpolation(.high)
                     .frame(width: 34, height: 34)
                     .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7)
+                    )
+                    .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("FluxVPN")
                         .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .foregroundStyle(FluxTheme.textPrimary)
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(statusColor)
+                            .fill(accent)
                             .frame(width: 6.5, height: 6.5)
+                            .shadow(color: accent.opacity(0.8), radius: 3)
                         Text(vpn.status.connectionState.displayTitle)
-                            .font(.caption)
-                            .foregroundStyle(statusColor)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(FluxTheme.textSecondary)
                     }
                 }
 
@@ -43,29 +44,30 @@ struct MenuBarView: View {
                 if !vpn.status.transport.isEmpty {
                     Text(vpn.status.transport)
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.cyan.opacity(0.16), in: Capsule())
-                        .foregroundStyle(.cyan)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(FluxTheme.emerald.opacity(0.15), in: Capsule())
+                        .overlay(Capsule().strokeBorder(FluxTheme.emerald.opacity(0.32), lineWidth: 0.7))
+                        .foregroundStyle(FluxTheme.emerald)
                 }
             }
 
-            // Live 2x2 Mini Telemetry Grid when connected
+            // Live Telemetry Grid when connected
             if vpn.status.connectionState == .connected {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                    miniTile("延迟", String(format: "%.1f ms", vpn.status.rttMs), .green)
-                    miniTile("加密", vpn.status.cipher.uppercased(), .cyan)
-                    miniTile("↓ 下载", ByteFormatter.rate(vpn.status.rxBps), .cyan)
-                    miniTile("↑ 上传", ByteFormatter.rate(vpn.status.txBps), Color(red: 1.0, green: 0.78, blue: 0.18))
+                    miniTile("延迟", String(format: "%.1f ms", vpn.status.rttMs), FluxTheme.emerald)
+                    miniTile("加密", vpn.status.cipher.uppercased(), FluxTheme.cyan)
+                    miniTile("↓ 下载", ByteFormatter.rate(vpn.status.rxBps), FluxTheme.cyan)
+                    miniTile("↑ 上传", ByteFormatter.rate(vpn.status.txBps), FluxTheme.gold)
                 }
 
-                // Exit IP quick bar
-                HStack(spacing: 6) {
+                HStack(spacing: 7) {
                     Image(systemName: "globe.asia.australia.fill")
                         .font(.caption2)
-                        .foregroundStyle(statusColor)
+                        .foregroundStyle(FluxTheme.emerald)
                     Text(vpn.exitIP.map { $0.location.isEmpty ? $0.ip : "\($0.ip) · \($0.location)" } ?? vpn.status.serverIP)
                         .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(FluxTheme.textPrimary)
                         .lineLimit(1)
                     Spacer()
                     if let ip = vpn.exitIP?.ip {
@@ -75,56 +77,89 @@ struct MenuBarView: View {
                         } label: {
                             Image(systemName: "doc.on.doc")
                                 .font(.caption2)
+                                .foregroundStyle(FluxTheme.textSecondary)
                         }
                         .buttonStyle(.borderless)
                         .help("复制出口 IP")
                     }
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .fluxWell(cornerRadius: 9)
             }
 
-            // Quick Mode Selector
-            Picker("", selection: Binding(
-                get: { vpn.profile.resolvedTransportMode },
-                set: { vpn.updateTransportMode($0) }
-            )) {
+            // Custom Obsidian Segmented Transport Switcher
+            HStack(spacing: 3) {
                 ForEach(TransportMode.allCases) { m in
-                    Text(m.shortLabel).tag(m)
+                    let isSelected = vpn.profile.resolvedTransportMode == m
+                    Button {
+                        vpn.updateTransportMode(m)
+                    } label: {
+                        Text(m.shortLabel)
+                            .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(isSelected ? FluxTheme.cardFillElevated : Color.clear)
+                            )
+                            .foregroundStyle(isSelected ? FluxTheme.textPrimary : FluxTheme.textTertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(vpn.isBusy)
                 }
             }
-            .pickerStyle(.segmented)
-            .disabled(vpn.isBusy)
+            .padding(3)
+            .fluxWell(cornerRadius: 10)
 
-            // Primary Connect / Disconnect button
+            // Primary Tactile Action Button
             Button {
                 Task { await vpn.toggleConnection() }
             } label: {
-                HStack {
+                HStack(spacing: 8) {
                     Image(systemName: vpn.status.connectionState.isActive ? "stop.fill" : "bolt.fill")
+                        .font(.system(size: 12, weight: .bold))
                     Text(vpn.status.connectionState.isActive ? "断开加密隧道" : "一键连接 VPS")
-                        .fontWeight(.semibold)
+                        .font(.system(size: 12.5, weight: .semibold))
                     Spacer()
                     Text("⌘K")
                         .font(.system(size: 10, design: .monospaced))
                         .opacity(0.75)
                 }
-                .padding(.vertical, 4)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: vpn.status.connectionState.isActive
+                                ? [FluxTheme.coral, Color(red: 0.76, green: 0.14, blue: 0.20)]
+                                : [FluxTheme.emerald, Color(red: 0.04, green: 0.64, blue: 0.68)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
+                )
+                .foregroundStyle(vpn.status.connectionState.isActive ? .white : Color(red: 0.03, green: 0.08, blue: 0.10))
             }
-            .buttonStyle(.borderedProminent)
-            .tint(vpn.status.connectionState.isActive ? Color(red: 0.90, green: 0.24, blue: 0.28) : Color(red: 0.06, green: 0.72, blue: 0.65))
+            .buttonStyle(.plain)
             .disabled(vpn.isBusy || vpn.isInstallingHelper)
 
-            Divider().opacity(0.5)
+            Rectangle()
+                .fill(Color.white.opacity(0.07))
+                .frame(height: 1)
 
             HStack {
-                Button("打开主界面") {
+                Button("打开主窗口") {
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
                 }
                 Spacer()
-                Button("设置") {
+                Button("节点设置") {
                     vpn.selectedTab = .settings
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
@@ -135,29 +170,40 @@ struct MenuBarView: View {
                 }
             }
             .buttonStyle(.borderless)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(FluxTheme.textSecondary)
         }
-        .padding(14)
-        .frame(width: 296)
+        .padding(15)
+        .frame(width: 304)
+        .background(
+            LinearGradient(
+                colors: [FluxTheme.canvasTop, FluxTheme.canvasBottom],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
     }
 
     private func miniTile(_ label: String, _ value: String, _ tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(tint)
+                    .frame(width: 5.5, height: 5.5)
+                Text(label)
+                    .font(.system(size: 10))
+                    .foregroundStyle(FluxTheme.textTertiary)
+            }
             Text(value)
-                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
-                .foregroundStyle(.primary)
+                .foregroundStyle(FluxTheme.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(tint.opacity(0.16), lineWidth: 0.7))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .fluxWell(cornerRadius: 10)
     }
 }

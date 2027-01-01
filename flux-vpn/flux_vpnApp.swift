@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 @main
@@ -7,8 +8,10 @@ struct flux_vpnApp: App {
     var body: some Scene {
         Window("FluxVPN", id: "main") {
             ContentView(vpn: vpn)
+                .preferredColorScheme(.dark)
         }
-        .defaultSize(width: 900, height: 650)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 920, height: 650)
         .commands {
             CommandMenu("隧道控制") {
                 Button(vpn.status.connectionState.isActive ? "断开 VPN" : "连接 VPN") {
@@ -35,21 +38,11 @@ struct flux_vpnApp: App {
 
         MenuBarExtra {
             MenuBarView(vpn: vpn)
+                .preferredColorScheme(.dark)
         } label: {
-            Image(systemName: menuBarIcon)
-                .symbolRenderingMode(.hierarchical)
+            Image(nsImage: MenuBarIconRenderer.image(for: vpn.status.connectionState))
+                .accessibilityLabel("FluxVPN")
         }
         .menuBarExtraStyle(.window)
-    }
-
-    private var menuBarIcon: String {
-        switch vpn.status.connectionState {
-        case .connected:
-            return "bolt.shield.fill"
-        case .connecting, .reconnecting:
-            return "shield.lefthalf.filled"
-        case .disconnected, .error:
-            return "shield"
-        }
     }
 }

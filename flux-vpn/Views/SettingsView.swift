@@ -23,12 +23,15 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                // Header with completeness badge & quick import
+                Spacer().frame(height: 12)
+
+                // Header
                 HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 10) {
-                            Text("节点与加密设置")
-                                .font(.system(size: 22, weight: .bold, design: .rounded))
+                            Text("节点与安全设置")
+                                .font(.system(size: 23, weight: .bold, design: .rounded))
+                                .foregroundStyle(FluxTheme.textPrimary)
 
                             Label(
                                 vpn.profile.isConfigured ? "配置就绪" : "待导入密钥",
@@ -37,21 +40,21 @@ struct SettingsView: View {
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 9)
                             .padding(.vertical, 3.5)
-                            .background((vpn.profile.isConfigured ? Color.green : Color.orange).opacity(0.15), in: Capsule())
-                            .foregroundStyle(vpn.profile.isConfigured ? .green : .orange)
+                            .background((vpn.profile.isConfigured ? FluxTheme.emerald : FluxTheme.gold).opacity(0.15), in: Capsule())
+                            .foregroundStyle(vpn.profile.isConfigured ? FluxTheme.emerald : FluxTheme.gold)
 
                             if vpn.hasUnsavedProfileChanges {
-                                Text("有未保存修改")
+                                Text("未保存修改")
                                     .font(.caption.weight(.semibold))
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
-                                    .background(Color.orange.opacity(0.15), in: Capsule())
-                                    .foregroundStyle(.orange)
+                                    .background(FluxTheme.gold.opacity(0.16), in: Capsule())
+                                    .foregroundStyle(FluxTheme.gold)
                             }
                         }
-                        Text("支持直接将 client-profile.json 拖入此窗口导入；多台 Mac 可共用同一份配置文件同时在线。")
+                        Text("支持直接拖入 client-profile.json；多台设备可导入同一份配置文件并发在线。")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(FluxTheme.textSecondary)
                     }
 
                     Spacer()
@@ -62,6 +65,8 @@ struct SettingsView: View {
                         } label: {
                             Label("导入 JSON", systemImage: "square.and.arrow.down")
                         }
+                        .buttonStyle(.bordered)
+
                         Button {
                             if let str = NSPasteboard.general.string(forType: .string) {
                                 vpn.importProfileJSON(str)
@@ -71,6 +76,7 @@ struct SettingsView: View {
                         } label: {
                             Label("粘贴配置", systemImage: "doc.on.clipboard")
                         }
+                        .buttonStyle(.bordered)
                     }
                 }
 
@@ -79,59 +85,53 @@ struct SettingsView: View {
                     HStack(spacing: 14) {
                         Image(systemName: "tray.and.arrow.down.fill")
                             .font(.title2)
-                            .foregroundStyle(.cyan)
+                            .foregroundStyle(FluxTheme.cyan)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("拖入 client-profile.json 快速完成配置")
+                            Text("拖入 client-profile.json 即可快速完成配置")
                                 .font(.subheadline.weight(.semibold))
-                            Text("从 VPS `/opt/flux-vpn/deploy/config/client-profile.json` 获取配置文件，拖进来即可自动填入所有密钥与 SPKI 证书固定。")
+                                .foregroundStyle(FluxTheme.textPrimary)
+                            Text("自动填入 VPS 节点地址、X25519 密钥、PSK 与 TLS 1.3 SPKI Pin。")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(FluxTheme.textSecondary)
                         }
                         Spacer()
                     }
                     .padding(14)
-                    .background(Color.cyan.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(FluxTheme.cyan.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.cyan.opacity(0.35), style: StrokeStyle(lineWidth: 1.2, dash: [6, 4]))
+                            .strokeBorder(FluxTheme.cyan.opacity(0.36), style: StrokeStyle(lineWidth: 1.2, dash: [6, 4]))
                     )
                 }
 
                 // Card 1: VPS Endpoint
                 settingsCard(
-                    title: "VPS 节点地址",
-                    subtitle: "服务端公网 IP 与 UDP / TLS 1.3 双通道端口",
+                    title: "VPS 服务端节点",
+                    subtitle: "公网连接地址与 UDP / TLS 1.3 双通道端口",
                     icon: "server.rack",
-                    tint: .cyan
+                    tint: FluxTheme.cyan
                 ) {
                     formRow("节点备注") {
-                        TextField("我的 VPS 节点", text: $vpn.profile.name)
-                            .textFieldStyle(.roundedBorder)
+                        recessedTextField("我的 VPS 节点", text: $vpn.profile.name, monospaced: false)
                     }
                     formRow("VPS IP / 域名") {
-                        TextField("203.0.113.10", text: $vpn.profile.serverHost)
-                            .font(.system(.body, design: .monospaced))
-                            .textFieldStyle(.roundedBorder)
+                        recessedTextField("203.0.113.10", text: $vpn.profile.serverHost, monospaced: true)
                     }
-                    formRow("双模端口") {
+                    formRow("双模监听端口") {
                         HStack(spacing: 10) {
-                            TextField("4433", value: $vpn.profile.udpPort, format: .number)
-                                .font(.system(.body, design: .monospaced))
-                                .textFieldStyle(.roundedBorder)
+                            recessedNumberField("4433", value: $vpn.profile.udpPort)
                                 .frame(width: 96)
                             Text("UDP 主通道")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(FluxTheme.textSecondary)
 
                             Spacer().frame(width: 12)
 
-                            TextField("4433", value: $vpn.profile.tlsPort, format: .number)
-                                .font(.system(.body, design: .monospaced))
-                                .textFieldStyle(.roundedBorder)
+                            recessedNumberField("4433", value: $vpn.profile.tlsPort)
                                 .frame(width: 96)
                             Text("TLS 1.3 备用")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(FluxTheme.textSecondary)
                             Spacer()
                         }
                     }
@@ -142,7 +142,7 @@ struct SettingsView: View {
                     title: "传输协议与性能调优",
                     subtitle: "硬件加速 AEAD 算法、防分片 MTU 与防泄漏隧道 DNS",
                     icon: "bolt.fill",
-                    tint: Color(red: 1.00, green: 0.78, blue: 0.18),
+                    tint: FluxTheme.gold,
                     trailing: {
                         Button("恢复推荐参数") {
                             vpn.profile.mtu = 1380
@@ -176,29 +176,25 @@ struct SettingsView: View {
                     }
                     formRow("隧道 MTU") {
                         HStack(spacing: 10) {
-                            TextField("1380", value: $vpn.profile.mtu, format: .number)
-                                .font(.system(.body, design: .monospaced))
-                                .textFieldStyle(.roundedBorder)
+                            recessedNumberField("1380", value: $vpn.profile.mtu)
                                 .frame(width: 96)
-                            Text("推荐 1380（两端已自动开启 TCP MSS 钳制，避免 PMTU 黑洞）")
+                            Text("推荐 1380（两端已启用 TCP MSS 钳制防分片）")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(FluxTheme.textSecondary)
                             Spacer()
                         }
                     }
                     formRow("隧道 DNS") {
-                        TextField("1.1.1.1, 8.8.8.8", text: dnsBinding)
-                            .font(.system(.body, design: .monospaced))
-                            .textFieldStyle(.roundedBorder)
+                        recessedTextField("1.1.1.1, 8.8.8.8", text: dnsBinding, monospaced: true)
                     }
                 }
 
-                // Card 3: Cryptographic Credentials
+                // Card 3: Cryptographic Keys
                 settingsCard(
                     title: "加密密钥与证书固定",
-                    subtitle: "X25519 双向认证密钥、256-bit PSK 与 TLS 1.3 SPKI Pin",
+                    subtitle: "X25519 双向认证、256-bit PSK 与 TLS 1.3 SPKI Pin",
                     icon: "key.fill",
-                    tint: Color(red: 0.45, green: 0.52, blue: 1.0),
+                    tint: FluxTheme.indigo,
                     trailing: {
                         Toggle("显示明文", isOn: $showSecrets)
                             .toggleStyle(.switch)
@@ -222,17 +218,18 @@ struct SettingsView: View {
                 // Card 4: Local Privileged Daemon
                 settingsCard(
                     title: "本地隧道守护引擎（flux-vpnd）",
-                    subtitle: "系统级 utun 管理进程，安装一次后日常一键连接免密",
+                    subtitle: "系统级 utun 管理进程，授权安装一次后日常一键免密连接",
                     icon: "cpu.fill",
-                    tint: vpn.daemonInstalled ? Color(red: 0.10, green: 0.86, blue: 0.68) : .orange
+                    tint: vpn.daemonInstalled ? FluxTheme.emerald : FluxTheme.gold
                 ) {
                     HStack(spacing: 12) {
-                        HStack(spacing: 7) {
+                        HStack(spacing: 8) {
                             Circle()
-                                .fill(vpn.daemonInstalled ? Color.green : Color.orange)
+                                .fill(vpn.daemonInstalled ? FluxTheme.emerald : FluxTheme.gold)
                                 .frame(width: 8, height: 8)
                             Text(vpn.daemonInstalled ? "运行正常 · 版本 v\(vpn.status.daemonVersion)" : "尚未安装")
                                 .font(.subheadline.weight(.medium))
+                                .foregroundStyle(FluxTheme.textPrimary)
                         }
                         Spacer()
                         Button(vpn.daemonInstalled ? "重新安装 / 更新" : "立即安装引擎") {
@@ -259,6 +256,7 @@ struct SettingsView: View {
                     } label: {
                         Label("复制配置 JSON", systemImage: "doc.on.doc")
                     }
+                    .buttonStyle(.bordered)
 
                     Spacer()
 
@@ -278,17 +276,19 @@ struct SettingsView: View {
                             }
                         }
                         .buttonStyle(.borderedProminent)
+                        .tint(FluxTheme.emerald)
+                        .foregroundStyle(.black)
                     }
                 }
-                .padding(.top, 2)
             }
-            .padding(22)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
         }
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.cyan, style: StrokeStyle(lineWidth: 2.5, dash: [8, 6]))
-                .background(Color.cyan.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .padding(10)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(FluxTheme.cyan, style: StrokeStyle(lineWidth: 2.5, dash: [8, 6]))
+                .background(FluxTheme.cyan.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(14)
                 .opacity(isDropTargeted ? 1 : 0)
                 .allowsHitTesting(false)
         )
@@ -332,44 +332,63 @@ struct SettingsView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(tint)
                 }
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
-                        .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(FluxTheme.textPrimary)
                     Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11))
+                        .foregroundStyle(FluxTheme.textTertiary)
                 }
                 Spacer()
                 trailing()
             }
 
-            Divider().opacity(0.45)
+            Rectangle()
+                .fill(Color.white.opacity(0.06))
+                .frame(height: 1)
 
             VStack(spacing: 11) {
                 content()
             }
         }
-        .padding(16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-        )
+        .padding(18)
+        .fluxCard(cornerRadius: 18)
     }
 
     private func formRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(alignment: .center, spacing: 14) {
             Text(label)
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 12))
+                .foregroundStyle(FluxTheme.textSecondary)
                 .frame(width: 112, alignment: .trailing)
             content()
         }
     }
 
+    private func recessedTextField(_ placeholder: String, text: Binding<String>, monospaced: Bool) -> some View {
+        TextField(placeholder, text: text)
+            .textFieldStyle(.plain)
+            .font(monospaced ? .system(size: 12.5, design: .monospaced) : .system(size: 12.5))
+            .foregroundStyle(FluxTheme.textPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .fluxWell(cornerRadius: 9)
+    }
+
+    private func recessedNumberField(_ placeholder: String, value: Binding<Int>) -> some View {
+        TextField(placeholder, value: value, format: .number)
+            .textFieldStyle(.plain)
+            .font(.system(size: 12.5, design: .monospaced))
+            .foregroundStyle(FluxTheme.textPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .fluxWell(cornerRadius: 9)
+    }
+
     @ViewBuilder
     private func keyField(_ text: Binding<String>, placeholder: String) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Group {
                 if showSecrets {
                     TextField(placeholder, text: text)
@@ -377,8 +396,12 @@ struct SettingsView: View {
                     SecureField(placeholder, text: text)
                 }
             }
+            .textFieldStyle(.plain)
             .font(.system(size: 12, design: .monospaced))
-            .textFieldStyle(.roundedBorder)
+            .foregroundStyle(FluxTheme.textPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .fluxWell(cornerRadius: 9)
 
             Button {
                 NSPasteboard.general.clearContents()
@@ -387,9 +410,11 @@ struct SettingsView: View {
             } label: {
                 Image(systemName: "doc.on.doc")
                     .font(.caption)
+                    .foregroundStyle(FluxTheme.textSecondary)
+                    .frame(width: 28, height: 28)
+                    .fluxWell(cornerRadius: 8)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(.plain)
             .disabled(text.wrappedValue.isEmpty)
             .help("复制此字段")
         }
